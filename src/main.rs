@@ -1,17 +1,75 @@
+use egui_extras::TableBuilder;
 use egui_inspect::{
     EframeMain, EguiInspect,
-    egui::{Color32, Stroke, Vec2b},
+    egui::{Color32, Stroke, Vec2b, Window},
     egui_plot::{GridMark, Line, Plot, PlotPoint, Polygon, Text},
 };
 use std::ops::RangeInclusive;
+
+struct BoolTable {
+    inner: Vec<Vec<bool>>,
+}
+
+impl EguiInspect for BoolTable {
+    fn inspect_mut(&mut self, _label: &str, ui: &mut egui_inspect::egui::Ui) {
+        let n = self.inner.len();
+        let m = n / 2;
+        TableBuilder::new(ui).body(|body| {
+            body.rows(0.0, n, |mut row| {
+                for j in 0..n {
+                    let i = row.index();
+                    row.col(|ui| {
+                        if i == m && j == m {
+                            true.inspect("", ui);
+                        } else {
+                            self.inner[i][j].inspect_mut("", ui);
+                        }
+                    });
+                }
+            })
+        });
+    }
+}
+
+#[derive(EguiInspect)]
+struct Faction {
+    color: Color32,
+    threatens: BoolTable,
+}
+
+impl Default for Faction {
+    fn default() -> Self {
+        Self {
+            color: Color32::BLUE.additive(),
+            threatens: BoolTable {
+                inner: vec![
+                    vec![false, true, false, true, false],
+                    vec![true, false, false, false, true],
+                    vec![false, false, true, false, false],
+                    vec![true, false, false, false, true],
+                    vec![false, true, false, true, false],
+                ],
+            },
+        }
+    }
+}
+
+#[derive(EguiInspect)]
+struct Factions {
+    #[inspect(name = "factions")]
+    inner: Vec<Faction>,
+}
 
 #[derive(EframeMain)]
 struct KnightSpirals {
     /// holds contestation flags for up to 8 factions, for each cell in some grid
     contestation: Vec<Vec<u8>>,
+    /// faction id of piece holding this cell (0 if none)
+    held: Vec<Vec<u8>>,
     walk: Vec<[f64; 2]>,
     show_seqnum: bool,
     show_curve: bool,
+    factions: Factions,
 }
 
 const MAX_SIDELEN: usize = 101;
@@ -28,9 +86,13 @@ impl Default for KnightSpirals {
         }
         Self {
             contestation: (0..MAX_SIDELEN).map(|_| vec![0; MAX_SIDELEN]).collect(),
+            held: (0..MAX_SIDELEN).map(|_| vec![0; MAX_SIDELEN]).collect(),
             show_seqnum: true,
             show_curve: false,
             walk,
+            factions: Factions {
+                inner: vec![Default::default()],
+            },
         }
     }
 }
@@ -116,18 +178,29 @@ impl Iterator for SpiralWalk {
 }
 
 impl KnightSpirals {
-    fn simulate(&mut self) {
-        self.contestation[MAX_SIDELEN / 2][MAX_SIDELEN / 2] = 1;
+    fn step(&mut self) {
+        self.held[MAX_SIDELEN / 2][MAX_SIDELEN / 2] = 1;
+        self.held[1 + MAX_SIDELEN / 2][MAX_SIDELEN / 2] = 2;
+    }
+    fn get_color(&self, i: usize) -> Color32 {
+        if i > 0 && i <= self.factions.inner.len() {
+            self.factions.inner[i - 1].color
+        } else {
+            Color32::LIGHT_GRAY
+        }
     }
 }
 
 impl EguiInspect for KnightSpirals {
     fn inspect_mut(&mut self, _label: &str, ui: &mut egui_inspect::egui::Ui) {
-        self.show_seqnum.inspect_mut("show sequence numbers", ui);
-        self.show_curve.inspect_mut("show curve", ui);
-        if ui.button("simulate").clicked() {
-            self.simulate();
-        }
+        Window::new("Settings").show(ui.ctx(), |ui| {
+            self.show_seqnum.inspect_mut("show sequence numbers", ui);
+            self.show_curve.inspect_mut("show curve", ui);
+            if ui.button("step 1x").clicked() {
+                self.step();
+            }
+            self.factions.inspect_mut("", ui);
+        });
         Plot::new("plot")
             .x_axis_formatter(int_fmtr)
             .y_axis_formatter(int_fmtr)
@@ -147,10 +220,6 @@ impl EguiInspect for KnightSpirals {
                 let mw = (MAX_SIDELEN / 2) as f64;
                 for i in 0..MAX_SIDELEN {
                     for j in 0..MAX_SIDELEN {
-                        let c = match self.contestation[i][j] > 0 {
-                            true => Color32::BLUE,
-                            false => Color32::LIGHT_GRAY,
-                        };
                         let (fx, fy) = (i as f64 - mw, j as f64 - mw);
                         pui.polygon(
                             Polygon::new(
@@ -162,7 +231,7 @@ impl EguiInspect for KnightSpirals {
                                     [fx + 0.45, fy - 0.45],
                                 ],
                             )
-                            .stroke(Stroke::new(0.0, c)),
+                            .stroke(Stroke::new(0.0, self.get_color(self.held[i][j] as usize))),
                         );
                     }
                 }
