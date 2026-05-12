@@ -1,17 +1,38 @@
 use egui_extras::TableBuilder;
 use egui_inspect::{
     EframeMain, EguiInspect,
-    egui::{Color32, Stroke, Vec2b, Window},
+    egui::{Color32, Stroke, Style, Vec2b, Window},
     egui_plot::{GridMark, Line, Plot, PlotPoint, Polygon, Text},
 };
+use egui_inspect_wrap::VisualsUi;
 use std::ops::RangeInclusive;
 
 struct BoolTable {
     inner: Vec<Vec<bool>>,
+    disable_center: bool,
+}
+
+impl BoolTable {
+    fn new(n: usize, disable_center: bool) -> Self {
+        Self {
+            inner: (0..n).map(|_| vec![false; n]).collect(),
+            disable_center,
+        }
+    }
 }
 
 impl EguiInspect for BoolTable {
-    fn inspect_mut(&mut self, _label: &str, ui: &mut egui_inspect::egui::Ui) {
+    fn inspect_mut(&mut self, label: &str, ui: &mut egui_inspect::egui::Ui) {
+        let hv_txt = match self.disable_center {
+            true => "Which squares in its neighbourhood this kind of piece will contest.",
+            false => {
+                "Setting col j of row i indicates that faction i respects the contestations of faction j."
+            }
+        };
+        ui.horizontal(|ui| {
+            ui.label(label);
+            ui.label("❓").on_hover_text(hv_txt);
+        });
         let n = self.inner.len();
         let m = n / 2;
         TableBuilder::new(ui).body(|body| {
@@ -19,7 +40,7 @@ impl EguiInspect for BoolTable {
                 for j in 0..n {
                     let i = row.index();
                     row.col(|ui| {
-                        if i == m && j == m {
+                        if i == m && j == m && self.disable_center {
                             true.inspect("", ui);
                         } else {
                             self.inner[i][j].inspect_mut("", ui);
@@ -34,14 +55,16 @@ impl EguiInspect for BoolTable {
 #[derive(EguiInspect)]
 struct Faction {
     color: Color32,
-    threatens: BoolTable,
+    contests: BoolTable,
+    #[inspect(hide)]
+    last: usize,
 }
 
 impl Default for Faction {
     fn default() -> Self {
         Self {
             color: Color32::BLUE.additive(),
-            threatens: BoolTable {
+            contests: BoolTable {
                 inner: vec![
                     vec![false, true, false, true, false],
                     vec![true, false, false, false, true],
@@ -49,8 +72,29 @@ impl Default for Faction {
                     vec![true, false, false, false, true],
                     vec![false, true, false, true, false],
                 ],
+                disable_center: true,
             },
+            last: 0,
         }
+    }
+}
+
+impl Faction {
+    fn contests_around(&self, i: usize, j: usize) -> Vec<(usize, usize)> {
+        let mut v = vec![];
+        let n = self.contests.inner.len();
+        let m = self.contests.inner.len() / 2;
+        let f = |k: usize, o: usize| (k + o).checked_sub(m);
+        for p in 0..n {
+            for q in 0..n {
+                if self.contests.inner[p][q]
+                    && let (Some(ni), Some(nj)) = (f(i, p), f(j, q))
+                {
+                    v.push((ni, nj))
+                }
+            }
+        }
+        v
     }
 }
 
@@ -58,41 +102,56 @@ impl Default for Faction {
 struct Factions {
     #[inspect(name = "factions")]
     inner: Vec<Faction>,
+    #[inspect(name = "threat matrix")]
+    threat_mat: BoolTable,
 }
 
 #[derive(EframeMain)]
 struct KnightSpirals {
     /// holds contestation flags for up to 8 factions, for each cell in some grid
     contestation: Vec<Vec<u8>>,
-    /// faction id of piece holding this cell (0 if none)
+    /// faction id of piece holding this cell (255 if none)
     held: Vec<Vec<u8>>,
-    walk: Vec<[f64; 2]>,
+    next_fac: usize,
+    walk: Vec<(i64, i64)>,
+    walk_f64: Vec<[f64; 2]>,
     show_seqnum: bool,
     show_curve: bool,
+    contestation_outlines: bool,
     factions: Factions,
+    edit_style: bool,
+    visuals: VisualsUi,
 }
 
-const MAX_SIDELEN: usize = 101;
+const MAX_SIDELEN: usize = 325;
 
 impl Default for KnightSpirals {
     fn default() -> Self {
         let mut walk = vec![];
+        let mut walk_f64 = vec![];
         for p in SpiralWalk::new() {
             let mw = (MAX_SIDELEN / 2) as i64;
-            if p.0.abs() >= mw || p.1 >= mw {
+            if p.0.abs() > mw || p.1 > mw {
                 break;
             }
-            walk.push([p.0 as f64, p.1 as f64]);
+            walk.push(p);
+            walk_f64.push([p.0 as f64, p.1 as f64]);
         }
         Self {
             contestation: (0..MAX_SIDELEN).map(|_| vec![0; MAX_SIDELEN]).collect(),
-            held: (0..MAX_SIDELEN).map(|_| vec![0; MAX_SIDELEN]).collect(),
-            show_seqnum: true,
+            held: (0..MAX_SIDELEN).map(|_| vec![255; MAX_SIDELEN]).collect(),
+            next_fac: 0,
+            show_seqnum: false,
             show_curve: false,
+            contestation_outlines: false,
             walk,
+            walk_f64,
             factions: Factions {
                 inner: vec![Default::default()],
+                threat_mat: BoolTable::new(1, false),
             },
+            edit_style: false,
+            visuals: Default::default(),
         }
     }
 }
@@ -178,15 +237,55 @@ impl Iterator for SpiralWalk {
 }
 
 impl KnightSpirals {
+    fn contesting_factions(&self, i: usize, j: usize) -> Vec<usize> {
+        let mut v = vec![];
+        for k in 0..8 {
+            if (1 << k) & self.contestation[i][j] > 0 {
+                v.push(k);
+            }
+        }
+        v
+    }
+    fn contest(&mut self, i: usize, j: usize, k: usize) {
+        self.contestation[i][j] |= 1 << k;
+    }
     fn step(&mut self) {
-        self.held[MAX_SIDELEN / 2][MAX_SIDELEN / 2] = 1;
-        self.held[1 + MAX_SIDELEN / 2][MAX_SIDELEN / 2] = 2;
+        let respects = &self.factions.threat_mat.inner[self.next_fac];
+        // find next uncontested cell for this faction
+        let (mut i, mut j) = (0, 0);
+        let mut next = self.factions.inner[self.next_fac].last;
+        loop {
+            if next >= self.walk.len() {
+                return;
+            }
+            let (x, y) = self.walk[next];
+            let m = (MAX_SIDELEN / 2) as i64;
+            i = (x + m) as usize;
+            j = (y + m) as usize;
+            let cf = self.contesting_factions(i, j);
+            next += 1;
+            if self.held[i][j] == 255 && !cf.iter().any(|i| respects[*i]) {
+                break; // NOTE: we can put a piece in this cell
+            }
+        }
+        self.factions.inner[self.next_fac].last = next;
+
+        self.held[i][j] = self.next_fac as u8;
+        self.contest(i, j, self.next_fac);
+        for (ni, nj) in self.factions.inner[self.next_fac].contests_around(i, j) {
+            if ni < MAX_SIDELEN && nj < MAX_SIDELEN {
+                self.contest(ni, nj, self.next_fac);
+            }
+        }
+
+        self.next_fac += 1;
+        self.next_fac %= self.factions.inner.len();
     }
     fn get_color(&self, i: usize) -> Color32 {
-        if i > 0 && i <= self.factions.inner.len() {
-            self.factions.inner[i - 1].color
+        if i < self.factions.inner.len() {
+            self.factions.inner[i].color
         } else {
-            Color32::LIGHT_GRAY
+            Color32::from_rgb_additive(50, 50, 50)
         }
     }
 }
@@ -194,33 +293,77 @@ impl KnightSpirals {
 impl EguiInspect for KnightSpirals {
     fn inspect_mut(&mut self, _label: &str, ui: &mut egui_inspect::egui::Ui) {
         Window::new("Settings").show(ui.ctx(), |ui| {
+            ui.label("❓").on_hover_text("Use ctrl + scroll whell to zoom within the plot. Showing extra annotations (e.g. sequence numbers) when viewing a large amount of squares can slow down the app.");
             self.show_seqnum.inspect_mut("show sequence numbers", ui);
             self.show_curve.inspect_mut("show curve", ui);
+            self.contestation_outlines
+                .inspect_mut("contestation outlines", ui);
+            self.edit_style.inspect_mut("edit app style", ui);
             if ui.button("step 1x").clicked() {
                 self.step();
             }
+            if ui.button("step 10x").clicked() {
+                for _ in 0..10 {
+                    self.step();
+                }
+            }
+            if ui.button("step 100x").clicked() {
+                for _ in 0..100 {
+                    self.step();
+                }
+            }
+            if ui.button("step 1000x").clicked() {
+                for _ in 0..1000 {
+                    self.step();
+                }
+            }
+            if ui.button("step 10000x").clicked() {
+                for _ in 0..10000 {
+                    self.step();
+                }
+            }
+            if ui.button("reset").clicked() {
+                self.contestation = (0..MAX_SIDELEN).map(|_| vec![0; MAX_SIDELEN]).collect();
+                self.held = (0..MAX_SIDELEN).map(|_| vec![255; MAX_SIDELEN]).collect();
+                self.next_fac = 0;
+                for fac in &mut self.factions.inner {
+                    fac.last = 0;
+                }
+            }
             self.factions.inspect_mut("", ui);
+            if self.factions.inner.len() > 8 {
+                self.factions.inner.pop();
+            }
+            if self.factions.inner.len() != self.factions.threat_mat.inner.len() {
+                self.factions.threat_mat = BoolTable::new(self.factions.inner.len(), false);
+            }
         });
+        if self.edit_style {
+            Window::new("style").show(ui.ctx(), |ui| {
+                self.visuals.inspect_mut("egui style", ui);
+
+                // TODO: should ideally only set when changing
+                ui.ctx().set_style(Style {
+                    visuals: self.visuals.clone().into(),
+                    ..Default::default()
+                })
+            });
+        }
         Plot::new("plot")
             .x_axis_formatter(int_fmtr)
             .y_axis_formatter(int_fmtr)
             .show_grid(Vec2b::FALSE)
             .data_aspect(1.0)
             .show(ui, |pui| {
-                for (n, [x, y]) in self.walk.iter().enumerate() {
-                    let nl = format!("{n}");
-                    // TODO: should autohide at small scales
-                    if self.show_seqnum {
-                        pui.text(Text::new(&nl, PlotPoint::new(*x, *y), &nl));
-                    }
-                }
-                if self.show_curve {
-                    pui.line(Line::new("", self.walk.clone()));
-                }
                 let mw = (MAX_SIDELEN / 2) as f64;
                 for i in 0..MAX_SIDELEN {
                     for j in 0..MAX_SIDELEN {
                         let (fx, fy) = (i as f64 - mw, j as f64 - mw);
+                        let w = match self.contestation_outlines && self.contestation[i][j] > 0 {
+                            true => 10.0,
+                            false => 0.0,
+                        };
+                        let c = self.get_color(self.held[i][j] as usize);
                         pui.polygon(
                             Polygon::new(
                                 "",
@@ -231,9 +374,20 @@ impl EguiInspect for KnightSpirals {
                                     [fx + 0.45, fy - 0.45],
                                 ],
                             )
-                            .stroke(Stroke::new(0.0, self.get_color(self.held[i][j] as usize))),
+                            .stroke(Stroke::new(w, c))
+                            .fill_color(c),
                         );
                     }
+                }
+                for (n, [x, y]) in self.walk_f64.iter().enumerate() {
+                    let nl = format!("{n}");
+                    // TODO: should autohide at small scales
+                    if self.show_seqnum {
+                        pui.text(Text::new(&nl, PlotPoint::new(*x, *y), &nl));
+                    }
+                }
+                if self.show_curve {
+                    pui.line(Line::new("", self.walk_f64.clone()));
                 }
             });
     }

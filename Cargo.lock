@@ -975,6 +975,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "egui_inspect_wrap"
+version = "0.33.0"
+source = "git+https://github.com/dmirauta/egui_inspect?branch=0_33#adb36fe240e627ee24833402e7c67bcda65775c0"
+dependencies = [
+ "egui_inspect",
+]
+
+[[package]]
 name = "egui_plot"
 version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1748,6 +1756,7 @@ version = "0.1.0"
 dependencies = [
  "egui_extras",
  "egui_inspect",
+ "egui_inspect_wrap",
 ]
 
 [[package]]
