@@ -65,6 +65,7 @@ impl Default for Faction {
         Self {
             color: Color32::BLUE.additive(),
             contests: BoolTable {
+                // NOTE: a chess knight pattern
                 inner: vec![
                     vec![false, true, false, true, false],
                     vec![true, false, false, false, true],
@@ -137,6 +138,13 @@ impl Default for KnightSpirals {
             walk.push(p);
             walk_f64.push([p.0 as f64, p.1 as f64]);
         }
+        let mut factions = Factions {
+            inner: vec![Default::default(), Default::default()],
+            threat_mat: BoolTable::new(2, false),
+        };
+        factions.inner[1].color = Color32::RED.additive();
+        factions.threat_mat.inner[0][1] = true;
+        factions.threat_mat.inner[1][0] = true;
         Self {
             contestation: (0..MAX_SIDELEN).map(|_| vec![0; MAX_SIDELEN]).collect(),
             held: (0..MAX_SIDELEN).map(|_| vec![255; MAX_SIDELEN]).collect(),
@@ -146,10 +154,7 @@ impl Default for KnightSpirals {
             contestation_outlines: false,
             walk,
             walk_f64,
-            factions: Factions {
-                inner: vec![Default::default()],
-                threat_mat: BoolTable::new(1, false),
-            },
+            factions,
             edit_style: false,
             visuals: Default::default(),
         }
