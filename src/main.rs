@@ -1,7 +1,7 @@
-use egui_extras::TableBuilder;
+use egui_extras::{Column, TableBuilder};
 use egui_inspect::{
-    EframeMain, EguiInspect,
-    egui::{Color32, Stroke, Style, Vec2b, Window},
+    DEFAULT_FRAME_STYLE, EframeMain, EguiInspect,
+    egui::{Color32, ScrollArea, Stroke, Style, Vec2b, Window},
     egui_plot::{GridMark, Line, Plot, PlotPoint, Polygon, Text},
 };
 use egui_inspect_wrap::VisualsUi;
@@ -23,41 +23,48 @@ impl BoolTable {
 
 impl EguiInspect for BoolTable {
     fn inspect_mut(&mut self, label: &str, ui: &mut egui_inspect::egui::Ui) {
-        let hv_txt = match self.disable_center {
-            true => "Which squares in its neighbourhood this kind of piece will contest.",
+        match self.disable_center {
+            true => ui.label("contests ❓").on_hover_text("Which squares in its neighbourhood this kind of piece will contest."),
             false => {
-                "Setting col j of row i indicates that faction i respects the contestations of faction j."
+                ui.label("threat matrix❓").on_hover_text("Setting col j of row i indicates that faction i respects the contestations of faction j.")
             }
         };
-        ui.horizontal(|ui| {
-            ui.label(label);
-            ui.label("❓").on_hover_text(hv_txt);
-        });
         let n = self.inner.len();
         let m = n / 2;
-        TableBuilder::new(ui).body(|body| {
-            body.rows(0.0, n, |mut row| {
-                for j in 0..n {
-                    let i = row.index();
-                    row.col(|ui| {
-                        if i == m && j == m && self.disable_center {
-                            true.inspect("", ui);
-                        } else {
-                            self.inner[i][j].inspect_mut("", ui);
-                        }
-                    });
-                }
-            })
-        });
+        TableBuilder::new(ui)
+            .columns(Column::auto(), n)
+            .id_salt(label)
+            .body(|body| {
+                body.rows(0.0, n, |mut row| {
+                    for j in 0..n {
+                        let i = row.index();
+                        row.col(|ui| {
+                            if i == m && j == m && self.disable_center {
+                                true.inspect("", ui);
+                            } else {
+                                self.inner[i][j].inspect_mut("", ui);
+                            }
+                        });
+                    }
+                })
+            });
     }
 }
 
-#[derive(EguiInspect)]
 struct Faction {
     color: Color32,
     contests: BoolTable,
-    #[inspect(hide)]
     last: usize,
+}
+
+impl EguiInspect for Faction {
+    fn inspect_mut(&mut self, label: &str, ui: &mut egui_inspect::egui::Ui) {
+        DEFAULT_FRAME_STYLE.to_frame().show(ui, |ui| {
+            ui.strong(label);
+            self.color.inspect_mut("color", ui);
+            self.contests.inspect_mut(label, ui);
+        });
+    }
 }
 
 impl Default for Faction {
@@ -124,7 +131,7 @@ struct KnightSpirals {
     visuals: VisualsUi,
 }
 
-const MAX_SIDELEN: usize = 325;
+const MAX_SIDELEN: usize = 281;
 
 impl Default for KnightSpirals {
     fn default() -> Self {
@@ -298,60 +305,68 @@ impl KnightSpirals {
 impl EguiInspect for KnightSpirals {
     fn inspect_mut(&mut self, _label: &str, ui: &mut egui_inspect::egui::Ui) {
         Window::new("Settings").show(ui.ctx(), |ui| {
-            ui.label("❓").on_hover_text("Use ctrl + scroll whell to zoom within the plot. Showing extra annotations (e.g. sequence numbers) when viewing a large amount of squares can slow down the app.");
-            self.show_seqnum.inspect_mut("show sequence numbers", ui);
-            self.show_curve.inspect_mut("show curve", ui);
-            self.contestation_outlines
-                .inspect_mut("contestation outlines", ui);
-            self.edit_style.inspect_mut("edit app style", ui);
-            if ui.button("step 1x").clicked() {
-                self.step();
-            }
-            if ui.button("step 10x").clicked() {
-                for _ in 0..10 {
+            ScrollArea::vertical().show(ui, |ui| {
+                ui.label("Note, question marks like this will show help text on hover. ❓").on_hover_text("Use ctrl + scroll whell to zoom within the plot.
+
+Showing extra annotations (e.g. sequence numbers) when viewing a large amount of squares can slow down the app.
+
+\"Push default\" (in the factions drop-down) adds another faction.");
+                self.show_seqnum.inspect_mut("show sequence numbers", ui);
+                self.show_curve.inspect_mut("show curve", ui);
+                self.contestation_outlines
+                    .inspect_mut("contestation outlines", ui);
+                self.edit_style.inspect_mut("edit app style", ui);
+                if ui.button("step 1x").clicked() {
                     self.step();
                 }
-            }
-            if ui.button("step 100x").clicked() {
-                for _ in 0..100 {
-                    self.step();
+                if ui.button("step 10x").clicked() {
+                    for _ in 0..10 {
+                        self.step();
+                    }
                 }
-            }
-            if ui.button("step 1000x").clicked() {
-                for _ in 0..1000 {
-                    self.step();
+                if ui.button("step 100x").clicked() {
+                    for _ in 0..100 {
+                        self.step();
+                    }
                 }
-            }
-            if ui.button("step 10000x").clicked() {
-                for _ in 0..10000 {
-                    self.step();
+                if ui.button("step 1000x").clicked() {
+                    for _ in 0..1000 {
+                        self.step();
+                    }
                 }
-            }
-            if ui.button("reset").clicked() {
-                self.contestation = (0..MAX_SIDELEN).map(|_| vec![0; MAX_SIDELEN]).collect();
-                self.held = (0..MAX_SIDELEN).map(|_| vec![255; MAX_SIDELEN]).collect();
-                self.next_fac = 0;
-                for fac in &mut self.factions.inner {
-                    fac.last = 0;
+                if ui.button("step 10000x").clicked() {
+                    for _ in 0..10000 {
+                        self.step();
+                    }
                 }
-            }
-            self.factions.inspect_mut("", ui);
-            if self.factions.inner.len() > 8 {
-                self.factions.inner.pop();
-            }
-            if self.factions.inner.len() != self.factions.threat_mat.inner.len() {
-                self.factions.threat_mat = BoolTable::new(self.factions.inner.len(), false);
-            }
+                if ui.button("reset").clicked() {
+                    self.contestation = (0..MAX_SIDELEN).map(|_| vec![0; MAX_SIDELEN]).collect();
+                    self.held = (0..MAX_SIDELEN).map(|_| vec![255; MAX_SIDELEN]).collect();
+                    self.next_fac = 0;
+                    for fac in &mut self.factions.inner {
+                        fac.last = 0;
+                    }
+                }
+                self.factions.inspect_mut("", ui);
+                if self.factions.inner.len() > 8 {
+                    self.factions.inner.pop();
+                }
+                if self.factions.inner.len() != self.factions.threat_mat.inner.len() {
+                    self.factions.threat_mat = BoolTable::new(self.factions.inner.len(), false);
+                }
+            });
         });
         if self.edit_style {
             Window::new("style").show(ui.ctx(), |ui| {
-                self.visuals.inspect_mut("egui style", ui);
+                ScrollArea::vertical().show(ui, |ui| {
+                    self.visuals.inspect_mut("egui style", ui);
 
-                // TODO: should ideally only set when changing
-                ui.ctx().set_style(Style {
-                    visuals: self.visuals.clone().into(),
-                    ..Default::default()
-                })
+                    // TODO: should ideally only set when changing
+                    ui.ctx().set_style(Style {
+                        visuals: self.visuals.clone().into(),
+                        ..Default::default()
+                    })
+                });
             });
         }
         Plot::new("plot")

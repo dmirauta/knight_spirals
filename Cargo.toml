@@ -7,3 +7,13 @@ edition = "2024"
 egui_extras = "0.33"
 egui_inspect = { git = "https://github.com/dmirauta/egui_inspect", branch = "0_33", features = ["plotting"] }
 egui_inspect_wrap = { git = "https://github.com/dmirauta/egui_inspect", branch = "0_33"}
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = "0.4"
+
+[profile.release]
+opt-level = 2 # fast and small wasm
+
+# Optimize all dependencies even in debug builds:
+[profile.dev.package."*"]
+opt-level = 2

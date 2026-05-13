@@ -1757,6 +1757,7 @@ dependencies = [
  "egui_extras",
  "egui_inspect",
  "egui_inspect_wrap",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
