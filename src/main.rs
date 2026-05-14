@@ -330,6 +330,21 @@ impl KnightSpirals {
             Color32::from_rgb_additive(50, 50, 50)
         }
     }
+    fn contest_color(&self, i: usize, j: usize) -> Color32 {
+        let cfs = self.contesting_factions(i, j);
+        if cfs.is_empty() {
+            return self.get_color(255);
+        };
+        let q = cfs.len() as u8;
+        let (mut tr, mut tg, mut tb) = (0, 0, 0);
+        for k in cfs {
+            let [r, g, b, _] = self.get_color(k).to_array();
+            tr += r / q;
+            tg += g / q;
+            tb += b / q;
+        }
+        Color32::from_rgb(tr, tg, tb)
+    }
     fn add_step_button(&mut self, steps: usize, ui: &mut egui_inspect::egui::Ui) {
         if ui.button(format!("step {steps}x")).clicked() {
             for _ in 0..steps {
@@ -392,13 +407,13 @@ impl EguiInspect for KnightSpirals {
                 for i in 0..self.board.sidelen() {
                     for j in 0..self.board.sidelen() {
                         let (fx, fy) = (i as f64 - mw, j as f64 - mw);
-                        let w = match self.options.contestation_outlines
+                        let c = self.get_color(self.board.held[i][j] as usize);
+                        let (w, cc) = match self.options.contestation_outlines
                             && self.board.contestation[i][j] > 0
                         {
-                            true => 10.0,
-                            false => 0.0,
+                            true => (5.0, self.contest_color(i, j)),
+                            false => (0.0, c),
                         };
-                        let c = self.get_color(self.board.held[i][j] as usize);
                         pui.polygon(
                             Polygon::new(
                                 "",
@@ -409,7 +424,7 @@ impl EguiInspect for KnightSpirals {
                                     [fx + 0.45, fy - 0.45],
                                 ],
                             )
-                            .stroke(Stroke::new(w, c))
+                            .stroke(Stroke::new(w, cc))
                             .fill_color(c),
                         );
                     }
