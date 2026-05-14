@@ -8,7 +8,7 @@ use egui_inspect::{
     egui_plot::{GridMark, Line, Plot, PlotImage, PlotPoint, Polygon, Text},
 };
 use egui_inspect_wrap::VisualsUi;
-use std::{mem, ops::RangeInclusive};
+use std::ops::RangeInclusive;
 
 struct BoolTable {
     inner: Vec<Vec<bool>>,
@@ -182,12 +182,13 @@ impl Board {
 }
 
 #[derive(EguiInspect, Default)]
-struct Options {
-    #[inspect(name = "show (some) sequence numbers")]
-    show_seqnum: bool,
+#[inspect(no_border)]
+struct BasicOpts {
     #[inspect(name = "show curve")]
     show_curve: bool,
-    #[inspect(name = "contestation outlines")]
+    #[inspect(name = "show (some) sequence numbers")]
+    show_seqnum: bool,
+    #[inspect(name = "show (some) contestation outlines")]
     contestation_outlines: bool,
     #[inspect(name = "edit app style")]
     edit_style: bool,
@@ -200,7 +201,7 @@ struct KnightSpirals {
     next_fac: usize,
     sim_radius: usize,
     visuals: VisualsUi,
-    options: Options,
+    opts: BasicOpts,
     cmap: Vec<Color32>,
 }
 
@@ -219,7 +220,7 @@ impl Default for KnightSpirals {
             factions,
             next_fac: 0,
             visuals: Default::default(),
-            options: Default::default(),
+            opts: Default::default(),
             cmap: vec![Color32::LIGHT_GRAY; 256],
         }
     }
@@ -396,14 +397,19 @@ impl EguiInspect for KnightSpirals {
                     .on_hover_text(
                         "Use ctrl + scroll whell to zoom within the plot.
 
+Annotations like sequence numbers and contestation outlines are limited to the first 1000 or so cells.
+
 \"Push default\" (in the factions drop-down) adds another faction.",
                     );
-                let dv = DragValue::new(&mut self.sim_radius).range(3..=5_000);
-                if ui.add(dv).changed() {
-                    self.board = Board::new(self.sim_radius);
-                    self.sim_reset();
-                }
-                self.options.inspect_mut("", ui);
+                ui.horizontal(|ui| {
+                    ui.label("simulation radius:");
+                    let dv = DragValue::new(&mut self.sim_radius).range(3..=5_000);
+                    if ui.add(dv).changed() {
+                        self.board = Board::new(self.sim_radius);
+                        self.sim_reset();
+                    }
+                });
+                self.opts.inspect_mut("", ui);
                 for steps in [1, 10, 100, 1000, 10_000] {
                     self.add_step_button(steps, ui);
                 }
@@ -426,7 +432,7 @@ impl EguiInspect for KnightSpirals {
         if self.board.tex.is_none() || old_cmap != self.cmap {
             self.board.update_tex(&self.cmap, ui);
         }
-        if self.options.edit_style {
+        if self.opts.edit_style {
             Window::new("style").show(ui.ctx(), |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
                     self.visuals.inspect_mut("egui style", ui);
@@ -452,12 +458,15 @@ impl EguiInspect for KnightSpirals {
                     PlotPoint::new(0, 0),
                     vec2(wf, wf),
                 ));
-                if self.options.contestation_outlines {
+                if self.opts.contestation_outlines {
                     let rf = self.board.radius() as f64;
                     for i in 0..self.board.sidelen() {
                         for j in 0..self.board.sidelen() {
+                            let (fx, fy) = (i as f64 - rf, j as f64 - rf);
+                            if fx.abs() > 32.0 || fy.abs() > 32.0 {
+                                continue;
+                            }
                             if self.board.contestation[i][j] > 0 {
-                                let (fx, fy) = (i as f64 - rf, j as f64 - rf);
                                 pui.polygon(
                                     Polygon::new(
                                         "",
@@ -475,14 +484,14 @@ impl EguiInspect for KnightSpirals {
                         }
                     }
                 }
-                if self.options.show_seqnum {
+                if self.opts.show_seqnum {
                     for (n, [x, y]) in self.board.walk_f64.iter().take(1000).enumerate() {
                         let nl = format!("{n}");
                         // TODO: should autohide at small scales
                         pui.text(Text::new(&nl, PlotPoint::new(*x, *y), &nl));
                     }
                 }
-                if self.options.show_curve {
+                if self.opts.show_curve {
                     pui.line(Line::new("", self.board.walk_f64.clone()));
                 }
             });
