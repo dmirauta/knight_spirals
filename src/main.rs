@@ -160,7 +160,7 @@ impl Board {
 
 #[derive(EguiInspect, Default)]
 struct Options {
-    #[inspect(name = "show sequence numbers")]
+    #[inspect(name = "show (some) sequence numbers")]
     show_seqnum: bool,
     #[inspect(name = "show curve")]
     show_curve: bool,
@@ -343,11 +343,12 @@ impl EguiInspect for KnightSpirals {
     fn inspect_mut(&mut self, _label: &str, ui: &mut egui_inspect::egui::Ui) {
         Window::new("Settings").show(ui.ctx(), |ui| {
             ScrollArea::vertical().show(ui, |ui| {
-                ui.label("Note, question marks like this will show help text on hover. ❓").on_hover_text("Use ctrl + scroll whell to zoom within the plot.
+                ui.label("Note, question marks like this will show help text on hover. ❓")
+                    .on_hover_text(
+                        "Use ctrl + scroll whell to zoom within the plot.
 
-Showing extra annotations (e.g. sequence numbers) when viewing a large amount of squares can slow down the app.
-
-\"Push default\" (in the factions drop-down) adds another faction.");
+\"Push default\" (in the factions drop-down) adds another faction.",
+                    );
                 self.options.inspect_mut("", ui);
                 for steps in [1, 10, 100, 1000, 10_000] {
                     self.add_step_button(steps, ui);
@@ -413,10 +414,10 @@ Showing extra annotations (e.g. sequence numbers) when viewing a large amount of
                         );
                     }
                 }
-                for (n, [x, y]) in self.board.walk_f64.iter().enumerate() {
-                    let nl = format!("{n}");
-                    // TODO: should autohide at small scales
-                    if self.options.show_seqnum {
+                if self.options.show_seqnum {
+                    for (n, [x, y]) in self.board.walk_f64.iter().take(1000).enumerate() {
+                        let nl = format!("{n}");
+                        // TODO: should autohide at small scales
                         pui.text(Text::new(&nl, PlotPoint::new(*x, *y), &nl));
                     }
                 }
