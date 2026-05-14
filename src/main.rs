@@ -8,7 +8,7 @@ use egui_inspect::{
     egui_plot::{GridMark, Line, Plot, PlotImage, PlotPoint, Polygon, Text},
 };
 use egui_inspect_wrap::VisualsUi;
-use std::ops::RangeInclusive;
+use std::{mem, ops::RangeInclusive};
 
 struct BoolTable {
     inner: Vec<Vec<bool>>,
@@ -421,8 +421,9 @@ impl EguiInspect for KnightSpirals {
                 }
             });
         });
+        let old_cmap = std::mem::take(&mut self.cmap);
         self.cmap = (0..256).map(|k| self.get_color(k)).collect(); // TODO: too wasteful?
-        if self.board.tex.is_none() {
+        if self.board.tex.is_none() || old_cmap != self.cmap {
             self.board.update_tex(&self.cmap, ui);
         }
         if self.options.edit_style {
