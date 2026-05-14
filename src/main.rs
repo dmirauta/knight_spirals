@@ -1,8 +1,12 @@
 use egui_extras::{Column, TableBuilder};
 use egui_inspect::{
     DEFAULT_FRAME_STYLE, EframeMain, EguiInspect,
-    egui::{Color32, ScrollArea, Stroke, Style, Vec2b, Window},
-    egui_plot::{GridMark, Line, Plot, PlotPoint, Polygon, Text},
+    eframe::App,
+    egui::{
+        Color32, ColorImage, ScrollArea, Stroke, Style, TextureHandle, TextureOptions, Vec2b,
+        Window, ahash::HashMap, vec2,
+    },
+    egui_plot::{GridMark, Line, Plot, PlotImage, PlotPoint, Polygon, Text},
 };
 use egui_inspect_wrap::VisualsUi;
 use std::ops::RangeInclusive;
@@ -122,6 +126,7 @@ struct Board {
     held: Vec<Vec<u8>>,
     walk: Vec<(i64, i64)>,
     walk_f64: Vec<[f64; 2]>,
+    tex: Option<TextureHandle>,
 }
 
 impl Board {
@@ -142,6 +147,7 @@ impl Board {
             held: (0..sidelen).map(|_| vec![255; sidelen]).collect(),
             walk,
             walk_f64,
+            tex: None,
         }
     }
     fn sidelen(&self) -> usize {
@@ -155,6 +161,24 @@ impl Board {
             self.contestation[i].fill(0);
             self.held[i].fill(255);
         }
+    }
+    fn update_tex(&mut self, cmap: &[Color32], ui: &mut egui_inspect::egui::Ui) {
+        let w = self.sidelen();
+        let mut rgb = vec![0; w * w * 3];
+        for i in 0..w {
+            for j in 0..w {
+                let fac = self.held[i][j] as usize;
+                let pcol = cmap[fac];
+                for k in 0..3 {
+                    rgb[3 * w * (w - 1 - j) + 3 * i + k] = pcol[k];
+                }
+            }
+        }
+        let cimage = ColorImage::from_rgb([w, w], &rgb);
+        self.tex = Some(
+            ui.ctx()
+                .load_texture("board", cimage, TextureOptions::NEAREST),
+        );
     }
 }
 
@@ -177,6 +201,7 @@ struct KnightSpirals {
     next_fac: usize,
     visuals: VisualsUi,
     options: Options,
+    cmap: Vec<Color32>,
 }
 
 impl Default for KnightSpirals {
@@ -194,6 +219,7 @@ impl Default for KnightSpirals {
             next_fac: 0,
             visuals: Default::default(),
             options: Default::default(),
+            cmap: vec![Color32::LIGHT_GRAY; 256],
         }
     }
 }
@@ -350,6 +376,7 @@ impl KnightSpirals {
             for _ in 0..steps {
                 self.step();
             }
+            self.board.update_tex(&self.cmap, ui);
         }
     }
 }
@@ -374,6 +401,7 @@ impl EguiInspect for KnightSpirals {
                     for fac in &mut self.factions.inner {
                         fac.last = 0;
                     }
+                    self.board.update_tex(&self.cmap, ui);
                 }
                 self.factions.inspect_mut("", ui);
                 if self.factions.inner.len() > 8 {
@@ -384,6 +412,10 @@ impl EguiInspect for KnightSpirals {
                 }
             });
         });
+        self.cmap = (0..256).map(|k| self.get_color(k)).collect(); // TODO: too wasteful?
+        if self.board.tex.is_none() {
+            self.board.update_tex(&self.cmap, ui);
+        }
         if self.options.edit_style {
             Window::new("style").show(ui.ctx(), |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
@@ -403,32 +435,39 @@ impl EguiInspect for KnightSpirals {
             .show_grid(Vec2b::FALSE)
             .data_aspect(1.0)
             .show(ui, |pui| {
-                let mw = self.board.radius() as f64;
-                for i in 0..self.board.sidelen() {
-                    for j in 0..self.board.sidelen() {
-                        let (fx, fy) = (i as f64 - mw, j as f64 - mw);
-                        let c = self.get_color(self.board.held[i][j] as usize);
-                        let (w, cc) = match self.options.contestation_outlines
-                            && self.board.contestation[i][j] > 0
-                        {
-                            true => (5.0, self.contest_color(i, j)),
-                            false => (0.0, c),
-                        };
-                        pui.polygon(
-                            Polygon::new(
-                                "",
-                                vec![
-                                    [fx - 0.45, fy - 0.45],
-                                    [fx - 0.45, fy + 0.45],
-                                    [fx + 0.45, fy + 0.45],
-                                    [fx + 0.45, fy - 0.45],
-                                ],
-                            )
-                            .stroke(Stroke::new(w, cc))
-                            .fill_color(c),
-                        );
-                    }
-                }
+                let wf = self.board.sidelen() as f32;
+                pui.image(PlotImage::new(
+                    "board",
+                    self.board.tex.as_ref().unwrap(),
+                    PlotPoint::new(0, 0),
+                    vec2(wf, wf),
+                ));
+                // let rf = self.board.radius() as f64;
+                // for i in 0..self.board.sidelen() {
+                //     for j in 0..self.board.sidelen() {
+                //         let (fx, fy) = (i as f64 - rf, j as f64 - rf);
+                //         let c = self.get_color(self.board.held[i][j] as usize);
+                //         let (w, cc) = match self.options.contestation_outlines
+                //             && self.board.contestation[i][j] > 0
+                //         {
+                //             true => (5.0, self.contest_color(i, j)),
+                //             false => (0.0, c),
+                //         };
+                //         pui.polygon(
+                //             Polygon::new(
+                //                 "",
+                //                 vec![
+                //                     [fx - 0.45, fy - 0.45],
+                //                     [fx - 0.45, fy + 0.45],
+                //                     [fx + 0.45, fy + 0.45],
+                //                     [fx + 0.45, fy - 0.45],
+                //                 ],
+                //             )
+                //             .stroke(Stroke::new(w, cc))
+                //             .fill_color(c),
+                //         );
+                //     }
+                // }
                 if self.options.show_seqnum {
                     for (n, [x, y]) in self.board.walk_f64.iter().take(1000).enumerate() {
                         let nl = format!("{n}");
