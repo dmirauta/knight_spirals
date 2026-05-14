@@ -10,6 +10,7 @@ use egui_inspect::{
 use egui_inspect_wrap::VisualsUi;
 use std::ops::RangeInclusive;
 
+#[derive(Clone, PartialEq)]
 struct BoolTable {
     inner: Vec<Vec<bool>>,
     disable_center: bool,
@@ -54,10 +55,17 @@ impl EguiInspect for BoolTable {
     }
 }
 
+#[derive(Clone)]
 struct Faction {
     color: Color32,
     contests: BoolTable,
     last: usize,
+}
+
+impl PartialEq for Faction {
+    fn eq(&self, other: &Self) -> bool {
+        self.contests == other.contests
+    }
 }
 
 impl EguiInspect for Faction {
@@ -109,7 +117,7 @@ impl Faction {
     }
 }
 
-#[derive(EguiInspect)]
+#[derive(EguiInspect, Clone, PartialEq)]
 struct Factions {
     #[inspect(name = "factions")]
     inner: Vec<Faction>,
@@ -126,6 +134,7 @@ struct Board {
     walk: Vec<(i64, i64)>,
     walk_f64: Vec<[f64; 2]>,
     tex: Option<TextureHandle>,
+    filled: bool,
 }
 
 impl Board {
@@ -147,6 +156,7 @@ impl Board {
             walk,
             walk_f64,
             tex: None,
+            filled: false,
         }
     }
     fn sidelen(&self) -> usize {
@@ -156,6 +166,7 @@ impl Board {
         self.sidelen() / 2
     }
     fn sim_reset(&mut self) {
+        self.filled = false;
         for i in 0..self.sidelen() {
             self.contestation[i].fill(0);
             self.held[i].fill(255);
@@ -194,14 +205,23 @@ struct BasicOpts {
     edit_style: bool,
 }
 
+#[derive(EguiInspect)]
+struct ContinuousUpdate {
+    #[inspect(name = "updates per frame", min = 1.0)]
+    rate: usize,
+    enabled: bool,
+}
+
 #[derive(EframeMain)]
 struct KnightSpirals {
     board: Board,
     factions: Factions,
     next_fac: usize,
     sim_radius: usize,
+    n_steps: usize,
     visuals: VisualsUi,
     opts: BasicOpts,
+    co: ContinuousUpdate,
     cmap: Vec<Color32>,
 }
 
@@ -215,12 +235,17 @@ impl Default for KnightSpirals {
         factions.threat_mat.inner[0][1] = true;
         factions.threat_mat.inner[1][0] = true;
         Self {
-            sim_radius: 140,
-            board: Board::new(140),
+            sim_radius: 300,
+            board: Board::new(300),
             factions,
             next_fac: 0,
             visuals: Default::default(),
             opts: Default::default(),
+            n_steps: 100_000,
+            co: ContinuousUpdate {
+                rate: 10_000,
+                enabled: false,
+            },
             cmap: vec![Color32::LIGHT_GRAY; 256],
         }
     }
@@ -326,6 +351,7 @@ impl KnightSpirals {
         let mut next = self.factions.inner[self.next_fac].last;
         loop {
             if next >= self.board.walk.len() {
+                self.board.filled = true;
                 return;
             }
             let (x, y) = self.board.walk[next];
@@ -373,14 +399,6 @@ impl KnightSpirals {
         }
         Color32::from_rgb(tr, tg, tb)
     }
-    fn add_step_button(&mut self, steps: usize, ui: &mut egui_inspect::egui::Ui) {
-        if ui.button(format!("step {steps}x")).clicked() {
-            for _ in 0..steps {
-                self.step();
-            }
-            self.board.update_tex(&self.cmap, ui);
-        }
-    }
     fn sim_reset(&mut self) {
         self.next_fac = 0;
         for fac in &mut self.factions.inner {
@@ -410,17 +428,37 @@ Annotations like sequence numbers and contestation outlines are limited to the f
                     }
                 });
                 self.opts.inspect_mut("", ui);
-                for steps in [1, 10, 100, 1000, 10_000] {
-                    self.add_step_button(steps, ui);
-                }
-                if ui.button("reset").clicked() {
-                    self.board.sim_reset();
-                    self.sim_reset();
+                if ui.button("single step").clicked() {
+                    self.step();
                     self.board.update_tex(&self.cmap, ui);
                 }
+                ui.horizontal(|ui| {
+                    if ui.button("n steps").clicked() {
+                        for _ in 0..self.n_steps {
+                            self.step();
+                        }
+                        self.board.update_tex(&self.cmap, ui);
+                    }
+                    self.n_steps.inspect_mut("n", ui);
+                });
+                self.co.inspect_mut("continuous updates", ui);
+                if self.co.enabled && !self.board.filled {
+                    for _ in 0..self.co.rate {
+                        self.step();
+                    }
+                    self.board.update_tex(&self.cmap, ui);
+                    ui.ctx().request_repaint();
+                }
+                let reset_clicked = ui.button("reset").clicked();
+                let old_factions = self.factions.clone();
                 self.factions.inspect_mut("", ui);
                 if self.factions.inner.len() > 8 {
                     self.factions.inner.pop();
+                }
+                if reset_clicked || old_factions!=self.factions {
+                    self.board.sim_reset();
+                    self.sim_reset();
+                    self.board.update_tex(&self.cmap, ui);
                 }
                 if self.factions.inner.len() != self.factions.threat_mat.inner.len() {
                     self.factions.threat_mat = BoolTable::new(self.factions.inner.len(), false);
