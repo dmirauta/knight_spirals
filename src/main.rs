@@ -442,32 +442,29 @@ impl EguiInspect for KnightSpirals {
                     PlotPoint::new(0, 0),
                     vec2(wf, wf),
                 ));
-                // let rf = self.board.radius() as f64;
-                // for i in 0..self.board.sidelen() {
-                //     for j in 0..self.board.sidelen() {
-                //         let (fx, fy) = (i as f64 - rf, j as f64 - rf);
-                //         let c = self.get_color(self.board.held[i][j] as usize);
-                //         let (w, cc) = match self.options.contestation_outlines
-                //             && self.board.contestation[i][j] > 0
-                //         {
-                //             true => (5.0, self.contest_color(i, j)),
-                //             false => (0.0, c),
-                //         };
-                //         pui.polygon(
-                //             Polygon::new(
-                //                 "",
-                //                 vec![
-                //                     [fx - 0.45, fy - 0.45],
-                //                     [fx - 0.45, fy + 0.45],
-                //                     [fx + 0.45, fy + 0.45],
-                //                     [fx + 0.45, fy - 0.45],
-                //                 ],
-                //             )
-                //             .stroke(Stroke::new(w, cc))
-                //             .fill_color(c),
-                //         );
-                //     }
-                // }
+                if self.options.contestation_outlines {
+                    let rf = self.board.radius() as f64;
+                    for i in 0..self.board.sidelen() {
+                        for j in 0..self.board.sidelen() {
+                            if self.board.contestation[i][j] > 0 {
+                                let (fx, fy) = (i as f64 - rf, j as f64 - rf);
+                                pui.polygon(
+                                    Polygon::new(
+                                        "",
+                                        vec![
+                                            [fx - 0.45, fy - 0.45],
+                                            [fx - 0.45, fy + 0.45],
+                                            [fx + 0.45, fy + 0.45],
+                                            [fx + 0.45, fy - 0.45],
+                                        ],
+                                    )
+                                    .stroke(Stroke::new(4.0, self.contest_color(i, j)))
+                                    .fill_color(Color32::from_rgba_unmultiplied(0, 0, 0, 0)),
+                                );
+                            }
+                        }
+                    }
+                }
                 if self.options.show_seqnum {
                     for (n, [x, y]) in self.board.walk_f64.iter().take(1000).enumerate() {
                         let nl = format!("{n}");

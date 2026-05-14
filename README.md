@@ -17,7 +17,6 @@ Rock-paper-scissors and some pieces have non-knight movement patterns.
 
 ## TODO
 
-- Use a single image, with one pixel per cell, rather than individual squares per cell for performance, to be able to simulate larger regions.
 - User variable simregion radius.
 - Follow Hilbert and other space-filling curves? (rather than just spirals)
 - More than one kind of piece per faction (e.g. red and blue take turns, but every other of its turns red plays a knight, the other time another kind of piece).
