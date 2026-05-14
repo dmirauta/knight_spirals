@@ -1,10 +1,9 @@
 use egui_extras::{Column, TableBuilder};
 use egui_inspect::{
     DEFAULT_FRAME_STYLE, EframeMain, EguiInspect,
-    eframe::App,
     egui::{
-        Color32, ColorImage, ScrollArea, Stroke, Style, TextureHandle, TextureOptions, Vec2b,
-        Window, ahash::HashMap, vec2,
+        Color32, ColorImage, DragValue, ScrollArea, Stroke, Style, TextureHandle, TextureOptions,
+        Vec2b, Window, vec2,
     },
     egui_plot::{GridMark, Line, Plot, PlotImage, PlotPoint, Polygon, Text},
 };
@@ -199,6 +198,7 @@ struct KnightSpirals {
     board: Board,
     factions: Factions,
     next_fac: usize,
+    sim_radius: usize,
     visuals: VisualsUi,
     options: Options,
     cmap: Vec<Color32>,
@@ -214,6 +214,7 @@ impl Default for KnightSpirals {
         factions.threat_mat.inner[0][1] = true;
         factions.threat_mat.inner[1][0] = true;
         Self {
+            sim_radius: 140,
             board: Board::new(140),
             factions,
             next_fac: 0,
@@ -379,6 +380,12 @@ impl KnightSpirals {
             self.board.update_tex(&self.cmap, ui);
         }
     }
+    fn sim_reset(&mut self) {
+        self.next_fac = 0;
+        for fac in &mut self.factions.inner {
+            fac.last = 0;
+        }
+    }
 }
 
 impl EguiInspect for KnightSpirals {
@@ -391,16 +398,18 @@ impl EguiInspect for KnightSpirals {
 
 \"Push default\" (in the factions drop-down) adds another faction.",
                     );
+                let dv = DragValue::new(&mut self.sim_radius).range(3..=5_000);
+                if ui.add(dv).changed() {
+                    self.board = Board::new(self.sim_radius);
+                    self.sim_reset();
+                }
                 self.options.inspect_mut("", ui);
                 for steps in [1, 10, 100, 1000, 10_000] {
                     self.add_step_button(steps, ui);
                 }
                 if ui.button("reset").clicked() {
                     self.board.sim_reset();
-                    self.next_fac = 0;
-                    for fac in &mut self.factions.inner {
-                        fac.last = 0;
-                    }
+                    self.sim_reset();
                     self.board.update_tex(&self.cmap, ui);
                 }
                 self.factions.inspect_mut("", ui);

@@ -17,7 +17,6 @@ Rock-paper-scissors and some pieces have non-knight movement patterns.
 
 ## TODO
 
-- User variable simregion radius.
 - Follow Hilbert and other space-filling curves? (rather than just spirals)
 - More than one kind of piece per faction (e.g. red and blue take turns, but every other of its turns red plays a knight, the other time another kind of piece).
 - Follow more user programmable behaviour through lua or rhai (or whatever embeddable scripting language)?
