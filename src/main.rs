@@ -125,36 +125,63 @@ struct Factions {
     threat_mat: BoolTable,
 }
 
+struct WalkData {
+    indices: Vec<[usize; 2]>,
+    centered_float: Vec<[f64; 2]>,
+    sidelen: usize,
+}
+
+#[derive(Clone, Copy, EguiInspect, PartialEq)]
+enum WalkSelection {
+    Spiral {
+        #[inspect(min = 1.0, max = 2000.0)]
+        radius: usize,
+    },
+}
+
+impl From<WalkSelection> for WalkData {
+    fn from(value: WalkSelection) -> Self {
+        match value {
+            WalkSelection::Spiral { radius } => {
+                let sidelen = 2 * radius + 1;
+                let mut indices = vec![];
+                let mut centered_float = vec![];
+                for p in SpiralWalk::new() {
+                    let mw = radius as i64;
+                    if p.0.abs() > mw || p.1 > mw {
+                        break;
+                    }
+                    indices.push([(p.0 + mw) as usize, (p.1 + mw) as usize]);
+                    centered_float.push([p.0 as f64, p.1 as f64]);
+                }
+                WalkData {
+                    indices,
+                    centered_float,
+                    sidelen,
+                }
+            }
+        }
+    }
+}
+
 /// our "playfield", encapsulates data that would need to be reset between radius, or walk pattern changes
 struct Board {
     /// holds contestation flags for up to 8 factions, for each cell in some grid
     contestation: Vec<Vec<u8>>,
     /// faction id of piece holding this cell (255 if none)
     held: Vec<Vec<u8>>,
-    walk: Vec<(i64, i64)>,
-    walk_f64: Vec<[f64; 2]>,
+    walk: WalkData,
     tex: Option<TextureHandle>,
     filled: bool,
 }
 
 impl Board {
-    fn new(radius: usize) -> Self {
-        let sidelen = 2 * radius + 1;
-        let mut walk = vec![];
-        let mut walk_f64 = vec![];
-        for p in SpiralWalk::new() {
-            let mw = (sidelen / 2) as i64;
-            if p.0.abs() > mw || p.1 > mw {
-                break;
-            }
-            walk.push(p);
-            walk_f64.push([p.0 as f64, p.1 as f64]);
-        }
+    fn new(ws: WalkSelection) -> Self {
+        let walk: WalkData = ws.into();
         Self {
-            contestation: (0..sidelen).map(|_| vec![0; sidelen]).collect(),
-            held: (0..sidelen).map(|_| vec![255; sidelen]).collect(),
+            contestation: (0..walk.sidelen).map(|_| vec![0; walk.sidelen]).collect(),
+            held: (0..walk.sidelen).map(|_| vec![255; walk.sidelen]).collect(),
             walk,
-            walk_f64,
             tex: None,
             filled: false,
         }
@@ -217,7 +244,7 @@ struct KnightSpirals {
     board: Board,
     factions: Factions,
     next_fac: usize,
-    sim_radius: usize,
+    walk_kind: WalkSelection,
     n_steps: usize,
     visuals: VisualsUi,
     opts: BasicOpts,
@@ -234,9 +261,10 @@ impl Default for KnightSpirals {
         factions.inner[1].color = Color32::RED.additive();
         factions.threat_mat.inner[0][1] = true;
         factions.threat_mat.inner[1][0] = true;
+        let walk_kind = WalkSelection::Spiral { radius: 300 };
         Self {
-            sim_radius: 300,
-            board: Board::new(300),
+            walk_kind,
+            board: Board::new(walk_kind),
             factions,
             next_fac: 0,
             visuals: Default::default(),
@@ -350,14 +378,11 @@ impl KnightSpirals {
         let (mut i, mut j) = (0, 0);
         let mut next = self.factions.inner[self.next_fac].last;
         loop {
-            if next >= self.board.walk.len() {
+            if next >= self.board.walk.indices.len() {
                 self.board.filled = true;
                 return;
             }
-            let (x, y) = self.board.walk[next];
-            let m = self.board.radius() as i64;
-            i = (x + m) as usize;
-            j = (y + m) as usize;
+            [i, j] = self.board.walk.indices[next];
             let cf = self.contesting_factions(i, j);
             next += 1;
             if self.board.held[i][j] == 255 && !cf.iter().any(|i| respects[*i]) {
@@ -419,14 +444,12 @@ Annotations like sequence numbers and contestation outlines are limited to the f
 
 \"Push default\" (in the factions drop-down) adds another faction.",
                     );
-                ui.horizontal(|ui| {
-                    ui.label("simulation radius:");
-                    let dv = DragValue::new(&mut self.sim_radius).range(3..=5_000);
-                    if ui.add(dv).changed() {
-                        self.board = Board::new(self.sim_radius);
-                        self.sim_reset();
-                    }
-                });
+                let old_wk = self.walk_kind;
+                self.walk_kind.inspect_mut("walk kind", ui);
+                if old_wk != self.walk_kind {
+                    self.board = Board::new(self.walk_kind);
+                    self.sim_reset();
+                }
                 self.opts.inspect_mut("", ui);
                 if ui.button("single step").clicked() {
                     self.step();
@@ -523,14 +546,16 @@ Annotations like sequence numbers and contestation outlines are limited to the f
                     }
                 }
                 if self.opts.show_seqnum {
-                    for (n, [x, y]) in self.board.walk_f64.iter().take(1000).enumerate() {
+                    for (n, [x, y]) in self.board.walk.centered_float.iter().take(1000).enumerate()
+                    {
                         let nl = format!("{n}");
                         // TODO: should autohide at small scales
                         pui.text(Text::new(&nl, PlotPoint::new(*x, *y), &nl));
                     }
                 }
                 if self.opts.show_curve {
-                    pui.line(Line::new("", self.board.walk_f64.clone()));
+                    // TODO: show only portion?
+                    pui.line(Line::new("", self.board.walk.centered_float.clone()));
                 }
             });
     }
