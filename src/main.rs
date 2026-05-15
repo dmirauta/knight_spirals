@@ -1,14 +1,18 @@
+use crate::walks::{AreaWalk, WalkSelection};
 use egui_extras::{Column, TableBuilder};
 use egui_inspect::{
     DEFAULT_FRAME_STYLE, EframeMain, EguiInspect,
     egui::{
-        Color32, ColorImage, DragValue, ScrollArea, Stroke, Style, TextureHandle, TextureOptions,
-        Vec2b, Window, vec2,
+        Color32, ColorImage, ScrollArea, Stroke, Style, TextureHandle, TextureOptions, Vec2b,
+        Window, vec2,
     },
     egui_plot::{GridMark, Line, Plot, PlotImage, PlotPoint, Polygon, Text},
+    logging::{FileLogOption, log::info, setup_mixed_logger},
 };
 use egui_inspect_wrap::VisualsUi;
 use std::ops::RangeInclusive;
+
+mod walks;
 
 #[derive(Clone, PartialEq)]
 struct BoolTable {
@@ -125,59 +129,21 @@ struct Factions {
     threat_mat: BoolTable,
 }
 
-struct WalkData {
-    indices: Vec<[usize; 2]>,
-    centered_float: Vec<[f64; 2]>,
-    sidelen: usize,
-}
-
-#[derive(Clone, Copy, EguiInspect, PartialEq)]
-enum WalkSelection {
-    Spiral {
-        #[inspect(min = 1.0, max = 2000.0)]
-        radius: usize,
-    },
-}
-
-impl From<WalkSelection> for WalkData {
-    fn from(value: WalkSelection) -> Self {
-        match value {
-            WalkSelection::Spiral { radius } => {
-                let sidelen = 2 * radius + 1;
-                let mut indices = vec![];
-                let mut centered_float = vec![];
-                for p in SpiralWalk::new() {
-                    let mw = radius as i64;
-                    if p.0.abs() > mw || p.1 > mw {
-                        break;
-                    }
-                    indices.push([(p.0 + mw) as usize, (p.1 + mw) as usize]);
-                    centered_float.push([p.0 as f64, p.1 as f64]);
-                }
-                WalkData {
-                    indices,
-                    centered_float,
-                    sidelen,
-                }
-            }
-        }
-    }
-}
-
 /// our "playfield", encapsulates data that would need to be reset between radius, or walk pattern changes
 struct Board {
     /// holds contestation flags for up to 8 factions, for each cell in some grid
     contestation: Vec<Vec<u8>>,
     /// faction id of piece holding this cell (255 if none)
     held: Vec<Vec<u8>>,
-    walk: WalkData,
+    walk: AreaWalk,
     tex: Option<TextureHandle>,
     filled: bool,
 }
 
 impl Board {
     fn new(ws: WalkSelection) -> Self {
-        let walk: WalkData = ws.into();
+        info!("Generating new board: {ws:?}");
+        let walk: AreaWalk = ws.into();
         Self {
             contestation: (0..walk.sidelen).map(|_| vec![0; walk.sidelen]).collect(),
             held: (0..walk.sidelen).map(|_| vec![255; walk.sidelen]).collect(),
@@ -187,10 +153,7 @@ impl Board {
         }
     }
     fn sidelen(&self) -> usize {
-        self.contestation.len()
-    }
-    fn radius(&self) -> usize {
-        self.sidelen() / 2
+        self.walk.sidelen
     }
     fn sim_reset(&mut self) {
         self.filled = false;
@@ -254,6 +217,7 @@ struct KnightSpirals {
 
 impl Default for KnightSpirals {
     fn default() -> Self {
+        setup_mixed_logger(FileLogOption::NoFileLog);
         let mut factions = Factions {
             inner: vec![Default::default(), Default::default()],
             threat_mat: BoolTable::new(2, false),
@@ -284,78 +248,6 @@ fn int_fmtr(gm: GridMark, _: &RangeInclusive<f64>) -> String {
     match (gm.value - rounded).abs() < 1e-9 {
         true => format!("{}", rounded as i32),
         false => String::new(),
-    }
-}
-
-#[allow(dead_code)]
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Dir {
-    Up = 0,
-    Left = 1,
-    Down = 2,
-    Right = 3,
-}
-
-impl Dir {
-    fn cycle(&mut self) {
-        let as_u8 = unsafe { (self as *mut Self as *mut u8).as_mut().unwrap() };
-        *as_u8 += 1;
-        *as_u8 %= 4;
-    }
-}
-
-struct SpiralWalk {
-    /// current square width
-    w: u64,
-    /// step along current walk of square side
-    i: u64,
-    d: Dir,
-    x: i64,
-    y: i64,
-}
-
-impl SpiralWalk {
-    fn new() -> Self {
-        Self {
-            w: 1,
-            i: 0,
-            d: Dir::Right,
-            x: 0,
-            y: 0,
-        }
-    }
-}
-
-impl Iterator for SpiralWalk {
-    type Item = (i64, i64);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let prev = (self.x, self.y);
-
-        let max_steps = match self.d {
-            Dir::Up => self.w - 2,
-            Dir::Right => self.w,
-            _ => self.w - 1,
-        };
-
-        if self.i == max_steps {
-            self.d.cycle();
-            self.i = 0;
-            if self.d == Dir::Up {
-                self.w += 2;
-            }
-        };
-
-        match self.d {
-            Dir::Up => self.y += 1,
-            Dir::Left => self.x -= 1,
-            Dir::Down => self.y -= 1,
-            Dir::Right => self.x += 1,
-        }
-        self.i += 1;
-
-        Some(prev)
     }
 }
 
@@ -432,25 +324,28 @@ impl KnightSpirals {
     }
 }
 
+const HELP_STR: &str = "Use ctrl + scroll whell to zoom within the plot.
+
+Annotations like sequence numbers and contestation outlines are limited to the first 1000 or so cells.
+
+\"Push default\" (in the factions drop-down) adds another faction.";
+
 impl EguiInspect for KnightSpirals {
     fn inspect_mut(&mut self, _label: &str, ui: &mut egui_inspect::egui::Ui) {
         Window::new("Settings").show(ui.ctx(), |ui| {
             ScrollArea::vertical().show(ui, |ui| {
                 ui.label("Note, question marks like this will show help text on hover. ❓")
-                    .on_hover_text(
-                        "Use ctrl + scroll whell to zoom within the plot.
+                    .on_hover_text(HELP_STR);
 
-Annotations like sequence numbers and contestation outlines are limited to the first 1000 or so cells.
-
-\"Push default\" (in the factions drop-down) adds another faction.",
-                    );
                 let old_wk = self.walk_kind;
                 self.walk_kind.inspect_mut("walk kind", ui);
                 if old_wk != self.walk_kind {
                     self.board = Board::new(self.walk_kind);
                     self.sim_reset();
                 }
+
                 self.opts.inspect_mut("", ui);
+
                 if ui.button("single step").clicked() {
                     self.step();
                     self.board.update_tex(&self.cmap, ui);
@@ -464,6 +359,7 @@ Annotations like sequence numbers and contestation outlines are limited to the f
                     }
                     self.n_steps.inspect_mut("n", ui);
                 });
+
                 self.co.inspect_mut("continuous updates", ui);
                 if self.co.enabled && !self.board.filled {
                     for _ in 0..self.co.rate {
@@ -472,13 +368,14 @@ Annotations like sequence numbers and contestation outlines are limited to the f
                     self.board.update_tex(&self.cmap, ui);
                     ui.ctx().request_repaint();
                 }
+
                 let reset_clicked = ui.button("reset").clicked();
                 let old_factions = self.factions.clone();
                 self.factions.inspect_mut("", ui);
                 if self.factions.inner.len() > 8 {
                     self.factions.inner.pop();
                 }
-                if reset_clicked || old_factions!=self.factions {
+                if reset_clicked || old_factions != self.factions {
                     self.board.sim_reset();
                     self.sim_reset();
                     self.board.update_tex(&self.cmap, ui);
@@ -488,11 +385,13 @@ Annotations like sequence numbers and contestation outlines are limited to the f
                 }
             });
         });
+
         let old_cmap = std::mem::take(&mut self.cmap);
         self.cmap = (0..256).map(|k| self.get_color(k)).collect(); // TODO: too wasteful?
         if self.board.tex.is_none() || old_cmap != self.cmap {
             self.board.update_tex(&self.cmap, ui);
         }
+
         if self.opts.edit_style {
             Window::new("style").show(ui.ctx(), |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
@@ -506,6 +405,7 @@ Annotations like sequence numbers and contestation outlines are limited to the f
                 });
             });
         }
+
         Plot::new("plot")
             .x_axis_formatter(int_fmtr)
             .y_axis_formatter(int_fmtr)
@@ -520,28 +420,23 @@ Annotations like sequence numbers and contestation outlines are limited to the f
                     vec2(wf, wf),
                 ));
                 if self.opts.contestation_outlines {
-                    let rf = self.board.radius() as f64;
-                    for i in 0..self.board.sidelen() {
-                        for j in 0..self.board.sidelen() {
-                            let (fx, fy) = (i as f64 - rf, j as f64 - rf);
-                            if fx.abs() > 32.0 || fy.abs() > 32.0 {
-                                continue;
-                            }
-                            if self.board.contestation[i][j] > 0 {
-                                pui.polygon(
-                                    Polygon::new(
-                                        "",
-                                        vec![
-                                            [fx - 0.45, fy - 0.45],
-                                            [fx - 0.45, fy + 0.45],
-                                            [fx + 0.45, fy + 0.45],
-                                            [fx + 0.45, fy - 0.45],
-                                        ],
-                                    )
-                                    .stroke(Stroke::new(4.0, self.contest_color(i, j)))
-                                    .fill_color(Color32::from_rgba_unmultiplied(0, 0, 0, 0)),
-                                );
-                            }
+                    for (n, [x, y]) in self.board.walk.centered_float.iter().take(1000).enumerate()
+                    {
+                        let [i, j] = self.board.walk.indices[n];
+                        if self.board.contestation[i][j] > 0 {
+                            pui.polygon(
+                                Polygon::new(
+                                    "",
+                                    vec![
+                                        [x - 0.45, y - 0.45],
+                                        [x - 0.45, y + 0.45],
+                                        [x + 0.45, y + 0.45],
+                                        [x + 0.45, y - 0.45],
+                                    ],
+                                )
+                                .stroke(Stroke::new(4.0, self.contest_color(i, j)))
+                                .fill_color(Color32::from_rgba_unmultiplied(0, 0, 0, 0)),
+                            );
                         }
                     }
                 }

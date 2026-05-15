@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 egui_extras = "0.33"
-egui_inspect = { git = "https://github.com/dmirauta/egui_inspect", branch = "0_33", features = ["plotting"] }
+egui_inspect = { git = "https://github.com/dmirauta/egui_inspect", branch = "0_33", features = ["plotting", "logging"] }
 egui_inspect_wrap = { git = "https://github.com/dmirauta/egui_inspect", branch = "0_33"}
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
